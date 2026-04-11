@@ -10,14 +10,16 @@ deploy-k8s:
     DOCKER_CONFIG: "/home/gvreddy/.docker"
   script:
     - echo "User: $(whoami)"
-    - echo "KUBECONFIG=$KUBECONFIG"
+    - echo "Home: $HOME"
+    - echo "KUBECONFIG: $KUBECONFIG"
+    - ls -l /home/gvreddy/.kube/config
     - kubectl config get-contexts
-    - kubectl config current-context
     - kubectl config use-context k3d-lab
+    - kubectl config current-context
     - kubectl cluster-info
     - kubectl get nodes
     - docker build -t llmops:latest .
     - k3d image import llmops:latest -c lab
-    - kubectl apply -f llmops-k8s.yaml
+    - kubectl apply --validate=false -f llmops-k8s.yaml
     - kubectl rollout restart deployment llmops-app
     - kubectl rollout status deployment/llmops-app --timeout=180s
