@@ -3,6 +3,8 @@ stages:
 
 deploy-k8s:
   stage: deploy
+  tags:
+    - wsl
   script:
     - echo "🚀 Building Docker image"
     - docker build -t llmops:latest .
