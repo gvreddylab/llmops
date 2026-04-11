@@ -1,25 +1,12 @@
 stages:
-  - deploy
+  - test
 
-deploy-k8s:
-  stage: deploy
+test-runner:
+  stage: test
   tags:
     - wsl
-  variables:
-    KUBECONFIG: "/home/gvreddy/.kube/config"
-    DOCKER_CONFIG: "/home/gvreddy/.docker"
   script:
-    - echo "User: $(whoami)"
-    - echo "Home: $HOME"
-    - echo "KUBECONFIG: $KUBECONFIG"
-    - ls -l /home/gvreddy/.kube/config
-    - kubectl config get-contexts
-    - kubectl config use-context k3d-lab
+    - echo "runner works"
+    - whoami
+    - pwd
     - kubectl config current-context
-    - kubectl cluster-info
-    - kubectl get nodes
-    - docker build -t llmops:latest .
-    - k3d image import llmops:latest -c lab
-    - kubectl apply --validate=false -f llmops-k8s.yaml
-    - kubectl rollout restart deployment llmops-app
-    - kubectl rollout status deployment/llmops-app --timeout=180s
