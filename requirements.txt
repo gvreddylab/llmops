@@ -9,3 +9,5 @@ python-dotenv
 sentence-transformers
 langchain_huggingface
 setuptools
+torch
+torchvision
