@@ -16,7 +16,6 @@ spec:
     spec:
       containers:
       - name: llmops-container
-        #image: anime-recommender:latest  # Use local image
         image: llmops:latest
         imagePullPolicy: IfNotPresent
         ports:
