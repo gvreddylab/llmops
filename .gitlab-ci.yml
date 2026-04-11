@@ -20,6 +20,6 @@ deploy-k8s:
     - kubectl get nodes
     - docker build -t llmops:latest .
     - k3d image import llmops:latest -c lab
-    - kubectl apply --validate=false -f llmops-k8s.yaml
+    - kubectl apply --validate=false -f k8s/
     - kubectl rollout restart deployment llmops-app
     - kubectl rollout status deployment/llmops-app --timeout=180s
