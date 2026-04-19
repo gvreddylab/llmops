@@ -5,13 +5,19 @@ deploy-k8s:
   stage: deploy
   tags:
     - wsl
+  image: alpine:latest
+
   variables:
-    KUBECONFIG: "/home/gvreddy/.kube/config"
-    DOCKER_CONFIG: "/home/gvreddy/.docker"
+    KUBECONFIG: "/root/.kube/config"
+    DOCKER_CONFIG: "/root/.docker"
+
+  before_script:
+    - apk add --no-cache curl bash docker-cli
+    - curl -LO "https://dl.k8s.io/release/$(curl -Ls https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+    - chmod +x kubectl && mv kubectl /usr/local/bin/
+    - curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+
   script:
-    - echo "runner works"
-    - whoami
-    - pwd
     - echo "KUBECONFIG=$KUBECONFIG"
     - ls -l "$KUBECONFIG"
     - kubectl config get-contexts
@@ -22,4 +28,4 @@ deploy-k8s:
     - k3d image import llmops:latest -c lab
     - kubectl apply --validate=false -f k8s/
     - kubectl rollout restart deployment llmops-app
-    - kubectl rollout status deployment/llmops-app --timeout=180s
+    - kubectl rollout status deployment/llmops-app
