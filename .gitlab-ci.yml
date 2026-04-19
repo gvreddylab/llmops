@@ -5,17 +5,13 @@ deploy-k8s:
   stage: deploy
   tags:
     - wsl
-  image: alpine:latest
-
   variables:
-    KUBECONFIG: "/root/.kube/config"
-    DOCKER_CONFIG: "/root/.docker"
+    KUBECONFIG: "/home/gvreddy/.kube/config"
 
   before_script:
-    - apk add --no-cache curl bash docker-cli
-    - curl -LO "https://dl.k8s.io/release/$(curl -Ls https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-    - chmod +x kubectl && mv kubectl /usr/local/bin/
-    - curl -s https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
+    - export PATH=$PATH:/usr/local/bin
+    - kubectl version --client
+    - docker --version
 
   script:
     - echo "KUBECONFIG=$KUBECONFIG"
