@@ -20,8 +20,14 @@ deploy-k8s:
     - kubectl config use-context k3d-lab
     - kubectl config current-context
     - kubectl get nodes
-    - docker build -t llmops:latest .
-    - k3d image import llmops:latest -c lab
+    - |
+      if docker image inspect llmops:latest > /dev/null 2>&1; then
+        echo "Image already exists, skipping build and import"
+      else
+        echo "Image not found, building..."
+        docker build -t llmops:latest .
+        k3d image import llmops:latest -c lab
+      fi
     - kubectl apply --validate=false -f k8s/
     - kubectl rollout restart deployment llmops-app
     - kubectl rollout status deployment/llmops-app --timeout=180s
