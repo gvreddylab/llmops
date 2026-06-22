@@ -8,3 +8,5 @@ logs/
 .git
 chroma_db
 data/anime_updated.csv
+.env
+.env.*

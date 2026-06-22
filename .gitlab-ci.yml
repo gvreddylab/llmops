@@ -1,24 +1,170 @@
+cat > ~/projects/llmops/.gitlab-ci.yml << 'EOF'
 stages:
+  - test
+  - build
+  - scan
   - deploy
 
+variables:
+  KUBECONFIG: "/home/gvreddy/.kube/config"
+  DOCKER_HOST: "unix:///var/run/docker.sock"
+  DOCKER_BUILDKIT: "0"
+  IMAGE_NAME: "llmops"
+  IMAGE_TAG: $CI_COMMIT_SHORT_SHA
+
+# ─────────────────────────────────────────
+# STAGE 1: SonarQube SAST Scan
+# ─────────────────────────────────────────
+sonarqube-scan:
+  stage: test
+  tags:
+    - wsl
+  image: sonarsource/sonar-scanner-cli:latest
+  variables:
+    SONAR_USER_HOME: "${CI_PROJECT_DIR}/.sonar"
+    GIT_DEPTH: 0
+  cache:
+    key: "${CI_JOB_NAME}"
+    paths:
+      - .sonar/cache
+  script:
+    - echo "🔍 Running SonarQube scan..."
+    - sonar-scanner
+        -Dsonar.projectKey=llmops
+        -Dsonar.projectName=llmops
+        -Dsonar.sources=.
+        -Dsonar.host.url=$SONAR_HOST_URL
+        -Dsonar.login=$SONAR_TOKEN
+        -Dsonar.qualitygate.wait=true
+        -Dsonar.python.version=3.12
+        -Dsonar.exclusions="**/.venv/**,**/chroma_db/**,**/logs/**,**/__pycache__/**"
+    - echo "✅ SonarQube scan passed!"
+  allow_failure: false
+  only:
+    - main
+
+# ─────────────────────────────────────────
+# STAGE 2: Fresh Docker Build
+# ─────────────────────────────────────────
+build-image:
+  stage: build
+  tags:
+    - wsl
+  script:
+    - echo "🧹 Removing old image..."
+    - docker rmi $IMAGE_NAME:latest --force || true
+    - docker rmi $IMAGE_NAME:$IMAGE_TAG --force || true
+
+    - echo "🔨 Building fresh image..."
+    - docker build --no-cache
+        -t $IMAGE_NAME:$IMAGE_TAG
+        -t $IMAGE_NAME:latest .
+
+    - echo "💾 Saving image artifact..."
+    - docker save $IMAGE_NAME:$IMAGE_TAG > image.tar
+
+    - echo "✅ Image built successfully - $IMAGE_NAME:$IMAGE_TAG"
+  artifacts:
+    paths:
+      - image.tar
+    expire_in: 1 hour
+  needs: [sonarqube-scan]
+  only:
+    - main
+
+# ─────────────────────────────────────────
+# STAGE 3: Trivy Security Scan
+# ─────────────────────────────────────────
+trivy-scan:
+  stage: scan
+  tags:
+    - wsl
+  script:
+    - echo "🔍 Running Trivy vulnerability scan..."
+
+    # Load image for scanning
+    - docker load < image.tar
+
+    # Scan for vulnerabilities
+    - docker run --rm
+        -v /var/run/docker.sock:/var/run/docker.sock
+        aquasec/trivy:latest image
+        --exit-code 1
+        --severity CRITICAL
+        --no-progress
+        --format table
+        $IMAGE_NAME:$IMAGE_TAG
+
+    - echo "✅ Trivy scan passed!"
+  after_script:
+    # Generate JSON report regardless of pass/fail
+    - docker run --rm
+        -v /var/run/docker.sock:/var/run/docker.sock
+        aquasec/trivy:latest image
+        --format json
+        --output trivy-report.json
+        --severity CRITICAL,HIGH
+        --no-progress
+        $IMAGE_NAME:$IMAGE_TAG || true
+  artifacts:
+    when: always
+    paths:
+      - trivy-report.json
+    expire_in: 7 days
+  allow_failure: false
+  needs: [build-image]
+  only:
+    - main
+
+# ─────────────────────────────────────────
+# STAGE 4: Deploy via ArgoCD
+# ─────────────────────────────────────────
 deploy-k8s:
   stage: deploy
   tags:
     - wsl
-  variables:
-    KUBECONFIG: "/home/gvreddy/.kube/config"
-    DOCKER_BUILDKIT: "0"
-    DOCKER_HOST: "unix:///var/run/docker.sock"
-
   script:
-    - |
-      if docker image inspect llmops:latest > /dev/null 2>&1; then
-        echo "Image already exists, skipping build"
-      else
-        echo "Building image..."
-        docker build -t llmops:latest .
-        k3d image import llmops:latest -c lab
-      fi
+    # Load image
+    - echo "📦 Loading image..."
+    - docker load < image.tar
+
+    # Update image tag in k8s manifest
+    - echo "📝 Updating image tag to $IMAGE_TAG..."
+    - sed -i "s|image:.*llmops:.*|image:\ $IMAGE_NAME:$IMAGE_TAG|g" k8s/llmops-k8s.yaml
+
+    # Import image into k3d
+    - echo "⬆️ Importing image into k3d..."
+    - k3d image import $IMAGE_NAME:$IMAGE_TAG -c lab
+    - k3d image import $IMAGE_NAME:latest -c lab
+
+    # Apply k8s manifests
+    - echo "🚀 Applying manifests..."
     - kubectl apply --validate=false -f k8s/
-    - kubectl rollout restart deployment llmops-app
+
+    # Trigger ArgoCD sync
+    - echo "🔄 Syncing ArgoCD..."
+    - argocd app sync llmops
+        --server $ARGOCD_SERVER
+        --auth-token $ARGOCD_AUTH_TOKEN
+        --insecure
+        --force
+
+    # Wait for ArgoCD sync to complete
+    - argocd app wait llmops
+        --server $ARGOCD_SERVER
+        --auth-token $ARGOCD_AUTH_TOKEN
+        --insecure
+        --timeout 180
+
+    # Verify deployment
+    - echo "✅ Verifying deployment..."
     - kubectl rollout status deployment/llmops-app --timeout=180s
+    - kubectl get pods -l app=llmops
+
+  needs: [trivy-scan]
+  only:
+    - main
+EOF
+
+echo "✅ .gitlab-ci.yml created!"
+cat ~/projects/llmops/.gitlab-ci.yml
