@@ -7,24 +7,15 @@ deploy-k8s:
     - wsl
   variables:
     KUBECONFIG: "/home/gvreddy/.kube/config"
-
-  before_script:
-    - export PATH=$PATH:/usr/local/bin
-    - kubectl version --client
-    - docker --version
+    DOCKER_BUILDKIT: "0"
+    DOCKER_HOST: "unix:///var/run/docker.sock"
 
   script:
-    - echo "KUBECONFIG=$KUBECONFIG"
-    - ls -l "$KUBECONFIG"
-    - kubectl config get-contexts
-    - kubectl config use-context k3d-lab
-    - kubectl config current-context
-    - kubectl get nodes
     - |
       if docker image inspect llmops:latest > /dev/null 2>&1; then
-        echo "Image already exists, skipping build and import"
+        echo "Image already exists, skipping build"
       else
-        echo "Image not found, building..."
+        echo "Building image..."
         docker build -t llmops:latest .
         k3d image import llmops:latest -c lab
       fi
