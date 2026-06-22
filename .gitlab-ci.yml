@@ -5,7 +5,6 @@ stages:
   - deploy
 
 variables:
-  KUBECONFIG: "/home/gvreddy/.kube/config"
   DOCKER_HOST: "unix:///var/run/docker.sock"
   DOCKER_BUILDKIT: "0"
   IMAGE_NAME: "llmops"
