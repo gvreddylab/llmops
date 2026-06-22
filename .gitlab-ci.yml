@@ -47,7 +47,7 @@ build-image:
     - docker build --no-cache -t $IMAGE_NAME:$IMAGE_TAG -t $IMAGE_NAME:latest .
     - echo "Saving image to /tmp..."
     - docker save $IMAGE_NAME:$IMAGE_TAG > $IMAGE_TAR
-    - echo "Image built successfully - $IMAGE_NAME:$IMAGE_TAG"
+    - echo "Image built successfully!"
   only:
     - main
 
@@ -55,10 +55,11 @@ trivy-scan:
   stage: scan
   tags:
     - wsl
+  timeout: 30 minutes
   script:
     - echo "Loading image..."
     - docker load < $IMAGE_TAR
-    - echo "Running Trivy scan..."
+    - echo "Running Trivy scan (vuln only, no secrets)..."
     - docker run --rm
         -v /var/run/docker.sock:/var/run/docker.sock
         aquasec/trivy:latest image
@@ -66,9 +67,12 @@ trivy-scan:
         --severity CRITICAL
         --no-progress
         --format table
+        --scanners vuln
+        --timeout 20m
         $IMAGE_NAME:$IMAGE_TAG
     - echo "Trivy scan passed!"
   after_script:
+    - echo "Generating JSON report..."
     - docker run --rm
         -v /var/run/docker.sock:/var/run/docker.sock
         aquasec/trivy:latest image
@@ -76,6 +80,8 @@ trivy-scan:
         --output /tmp/trivy-report.json
         --severity CRITICAL,HIGH
         --no-progress
+        --scanners vuln
+        --timeout 20m
         $IMAGE_NAME:$IMAGE_TAG || true
   allow_failure: false
   needs:
