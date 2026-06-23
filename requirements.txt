@@ -10,4 +10,5 @@ sentence-transformers
 langchain_huggingface
 setuptools
 torch
-torchvisionprometheus-client==0.21.0
+torchvision 
+prometheus-client==0.21.0
