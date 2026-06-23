@@ -121,6 +121,13 @@ deploy-k8s:
     - echo "🚀 Applying manifests..."
     - kubectl apply --validate=false -f k8s/
 
+    - echo "🔐 Updating K8s secrets..."
+    - kubectl delete secret llmops-secrets -n default --ignore-not-found
+    - kubectl create secret generic llmops-secrets
+        --from-literal=GROQ_API_KEY=$GROQ_API_KEY
+        --from-literal=HUGGINGFACE_API_KEY=$HUGGINGFACE_API_KEY
+        -n default
+
     - echo "🔄 Terminating any running ArgoCD sync..."
     - argocd app terminate-op argocd/llmops
         --server $ARGOCD_SERVER
@@ -142,6 +149,9 @@ deploy-k8s:
         --auth-token $ARGOCD_AUTH_TOKEN
         --insecure
         --timeout 180
+
+    - echo "🔄 Restarting pods to pick up new secrets..."
+    - kubectl rollout restart deployment/llmops-app -n default
 
     - echo "✅ Verifying deployment..."
     - kubectl rollout status deployment/llmops-app --timeout=180s
