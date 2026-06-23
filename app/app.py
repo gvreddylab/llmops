@@ -24,3 +24,7 @@ if query:
         response = pipeline.recommend(query)
         st.markdown("### Recommendations")
         st.write(response)
+# Start Prometheus metrics server
+from app.metrics import start_metrics_server
+import threading
+threading.Thread(target=start_metrics_server, args=(8000,), daemon=True).start()
