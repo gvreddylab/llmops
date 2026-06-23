@@ -31,7 +31,7 @@ sonarqube-scan:
         -Dsonar.qualitygate.wait=true
         -Dsonar.python.version=3.12
         -Dsonar.exclusions="**/.venv/**,**/chroma_db/**,**/logs/**,**/__pycache__/**"
-    - echo "SonarQube scan passed!"
+    - echo "✅ SonarQube scan passed!"
   allow_failure: false
   only:
     - main
@@ -43,15 +43,19 @@ build-image:
   script:
     - echo "Checking if image needs rebuild..."
     - |
-      if docker image inspect $IMAGE_NAME:$IMAGE_TAG > /dev/null 2>&1; then
-        echo "✅ Image $IMAGE_TAG already exists, skipping build"
+      if docker image inspect $IMAGE_NAME:latest > /dev/null 2>&1; then
+        echo "✅ Image exists - tagging with commit SHA..."
+        docker tag $IMAGE_NAME:latest $IMAGE_NAME:$IMAGE_TAG
       else
         echo "🔨 Building fresh image..."
-        docker build --no-cache -t $IMAGE_NAME:$IMAGE_TAG -t $IMAGE_NAME:latest .
+        docker build --no-cache \
+          -t $IMAGE_NAME:$IMAGE_TAG \
+          -t $IMAGE_NAME:latest .
         echo "✅ Image built successfully!"
       fi
-    - echo "Saving image to /tmp..."
+    - echo "💾 Saving image to /tmp..."
     - docker save $IMAGE_NAME:$IMAGE_TAG > $IMAGE_TAR
+    - echo "✅ Done - $IMAGE_NAME:$IMAGE_TAG"
   only:
     - main
 
@@ -61,13 +65,10 @@ trivy-scan:
     - wsl
   timeout: 30 minutes
   script:
-    - echo "Loading image..."
+    - echo "📦 Loading image..."
     - docker load < $IMAGE_TAR
-
-    # Create cache dir for Trivy DB
     - mkdir -p $TRIVY_CACHE_DIR
-
-    - echo "Running Trivy scan with cache..."
+    - echo "🔍 Running Trivy scan..."
     - docker run --rm
         -v /var/run/docker.sock:/var/run/docker.sock
         -v $TRIVY_CACHE_DIR:/root/.cache/trivy
@@ -80,9 +81,7 @@ trivy-scan:
         --ignore-unfixed
         --timeout 20m
         $IMAGE_NAME:$IMAGE_TAG
-
     - echo "✅ Trivy scan completed!"
-
   after_script:
     - mkdir -p $TRIVY_CACHE_DIR
     - docker run --rm
@@ -97,6 +96,11 @@ trivy-scan:
         --ignore-unfixed
         --timeout 20m
         $IMAGE_NAME:$IMAGE_TAG || true
+  artifacts:
+    when: always
+    paths:
+      - /tmp/trivy-report.json
+    expire_in: 7 days
   allow_failure: false
   needs:
     - build-image
@@ -108,34 +112,35 @@ deploy-k8s:
   tags:
     - wsl
   script:
-    - echo "Loading image..."
+    - echo "📦 Loading image..."
     - docker load < $IMAGE_TAR
 
-    - echo "Updating image tag..."
+    - echo "📝 Updating image tag in manifest..."
+    - export KUBECONFIG=/home/gvreddy/.kube/config
     - sed -i "s|image:.*llmops:.*|image:\ $IMAGE_NAME:$IMAGE_TAG|g" k8s/llmops-k8s.yaml
 
-    - echo "Importing image into k3d..."
+    - echo "⬆️ Importing image into k3d..."
     - k3d image import $IMAGE_NAME:$IMAGE_TAG -c lab
     - k3d image import $IMAGE_NAME:latest -c lab
 
-    - echo "Applying manifests..."
+    - echo "🚀 Applying manifests..."
     - kubectl apply --validate=false -f k8s/
 
-    - echo "Syncing ArgoCD..."
+    - echo "🔄 Syncing ArgoCD..."
     - argocd app sync argocd/llmops
         --server $ARGOCD_SERVER
         --auth-token $ARGOCD_AUTH_TOKEN
         --insecure
         --force
 
-    - echo "Waiting for sync..."
+    - echo "⏳ Waiting for ArgoCD sync..."
     - argocd app wait argocd/llmops
         --server $ARGOCD_SERVER
         --auth-token $ARGOCD_AUTH_TOKEN
         --insecure
         --timeout 180
 
-    - echo "Verifying deployment..."
+    - echo "✅ Verifying deployment..."
     - kubectl rollout status deployment/llmops-app --timeout=180s
     - kubectl get pods -l app=llmops
   needs:
