@@ -1,3 +1,4 @@
+```yaml
 stages:
   - test
   - build
@@ -7,157 +8,285 @@ stages:
 variables:
   DOCKER_HOST: "unix:///var/run/docker.sock"
   DOCKER_BUILDKIT: "0"
+
   IMAGE_NAME: "llmops"
   IMAGE_TAG: "$CI_COMMIT_SHORT_SHA"
-  IMAGE_TAR: "/tmp/llmops-image.tar"
-  TRIVY_CACHE_DIR: "/tmp/trivy-cache"
+  IMAGE_TAR: "llmops-image.tar"
 
-sonarqube-scan:
-  stage: test
+  TRIVY_IMAGE: "aquasec/trivy:0.71.2"
+  TRIVY_CACHE_DIR: "$CI_PROJECT_DIR/.trivycache"
+
+  SONAR_USER_HOME: "$CI_PROJECT_DIR/.sonar"
+  GIT_DEPTH: "0"
+
+  KUBECONFIG: "/home/gvreddy/.kube/config"
+  K3D_CLUSTER: "lab"
+  ARGOCD_APP: "argocd/llmops"
+
+default:
   tags:
     - wsl
+
+# ============================================================
+# 1. Unit tests, coverage and SonarQube Quality Gate
+# ============================================================
+sonarqube-scan:
+  stage: test
+
   cache:
     key: "sonarqube-${CI_DEFAULT_BRANCH}"
     paths:
-      - .sonar/cache
-  script:
-    - echo "Running SonarQube scan..."
-    - sonar-scanner
-        -Dsonar.projectKey=llmops
-        -Dsonar.projectName=llmops
-        -Dsonar.sources=.
-        -Dsonar.host.url=$SONAR_HOST_URL
-        -Dsonar.login=$SONAR_TOKEN
-        -Dsonar.qualitygate.wait=true
-        -Dsonar.python.version=3.12
-        -Dsonar.exclusions="**/.venv/**,**/chroma_db/**,**/logs/**,**/__pycache__/**"
-    - echo "✅ SonarQube scan passed!"
-  allow_failure: false
-  only:
-    - main
+      - .sonar/cache/
+    policy: pull-push
 
+  before_script:
+    - python3 -m venv .venv-ci
+    - source .venv-ci/bin/activate
+    - python -m pip install --upgrade pip
+    - |
+      if [ -f requirements.txt ]; then
+        python -m pip install -r requirements.txt
+      fi
+    - python -m pip install pytest pytest-cov
+
+  script:
+    - echo "Running Python unit tests and coverage..."
+    - source .venv-ci/bin/activate
+
+    - |
+      pytest tests \
+        --cov=app \
+        --cov-report=term-missing \
+        --cov-report=xml:coverage.xml \
+        --junitxml=test-results.xml
+
+    - echo "Running SonarQube scan..."
+
+    # SONAR_TOKEN is automatically read from the protected GitLab variable.
+    - |
+      sonar-scanner \
+        -Dsonar.projectKey=llmops \
+        -Dsonar.projectName=llmops \
+        -Dsonar.sources=app,k8s,Dockerfile,.gitlab-ci.yml \
+        -Dsonar.tests=tests \
+        -Dsonar.host.url="${SONAR_HOST_URL}" \
+        -Dsonar.qualitygate.wait=true \
+        -Dsonar.qualitygate.timeout=300 \
+        -Dsonar.python.version=3.12 \
+        -Dsonar.python.coverage.reportPaths=coverage.xml \
+        -Dsonar.python.xunit.reportPath=test-results.xml \
+        -Dsonar.sourceEncoding=UTF-8 \
+        -Dsonar.exclusions="**/.venv/**,**/.venv-ci/**,**/chroma_db/**,**/logs/**,**/__pycache__/**,**/.coverage,**/cache/**,**/*.zip"
+
+    - echo "SonarQube Quality Gate passed."
+
+  artifacts:
+    when: always
+    expire_in: 1 day
+    paths:
+      - coverage.xml
+      - test-results.xml
+    reports:
+      junit: test-results.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+
+# ============================================================
+# 2. Always build the current commit
+# ============================================================
 build-image:
   stage: build
-  tags:
-    - wsl
-  script:
-    - echo "Checking if image needs rebuild..."
-    - |
-      if docker image inspect $IMAGE_NAME:latest > /dev/null 2>&1; then
-        echo "✅ Image exists - tagging with commit SHA..."
-        docker tag $IMAGE_NAME:latest $IMAGE_NAME:$IMAGE_TAG
-      else
-        echo "🔨 Building fresh image..."
-        docker build --no-cache \
-          -t $IMAGE_NAME:$IMAGE_TAG \
-          -t $IMAGE_NAME:latest .
-        echo "✅ Image built successfully!"
-      fi
-    - echo "💾 Saving image to /tmp..."
-    - docker save $IMAGE_NAME:$IMAGE_TAG > $IMAGE_TAR
-    - echo "✅ Done!"
-  only:
-    - main
 
+  script:
+    - echo "Building image for commit ${CI_COMMIT_SHORT_SHA}..."
+
+    # Always run docker build. Do not retag an old latest image.
+    - |
+      docker build \
+        -t "${IMAGE_NAME}:${IMAGE_TAG}" \
+        -t "${IMAGE_NAME}:latest" \
+        .
+
+    - echo "Saving image as a GitLab job artifact..."
+    - docker save --output "${IMAGE_TAR}" "${IMAGE_NAME}:${IMAGE_TAG}"
+    - test -s "${IMAGE_TAR}"
+
+    - docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}"
+    - echo "Image built successfully."
+
+  artifacts:
+    expire_in: 1 hour
+    paths:
+      - llmops-image.tar
+
+  needs:
+    - job: sonarqube-scan
+      artifacts: false
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+
+# ============================================================
+# 3. Trivy vulnerability scan
+# ============================================================
 trivy-scan:
   stage: scan
-  tags:
-    - wsl
   timeout: 30 minutes
-  script:
-    - echo "📦 Loading image..."
-    - docker load < $IMAGE_TAR
-    - mkdir -p $TRIVY_CACHE_DIR
-    - echo "🔍 Running Trivy scan..."
-    - docker run --rm
-        -v /var/run/docker.sock:/var/run/docker.sock
-        -v $TRIVY_CACHE_DIR:/root/.cache/trivy
-        aquasec/trivy:latest image
-        --exit-code 0
-        --severity CRITICAL,HIGH
-        --no-progress
-        --format table
-        --scanners vuln
-        --ignore-unfixed
-        --timeout 20m
-        $IMAGE_NAME:$IMAGE_TAG
-    - echo "✅ Trivy scan completed!"
-  after_script:
-    - mkdir -p $TRIVY_CACHE_DIR
-    - docker run --rm
-        -v /var/run/docker.sock:/var/run/docker.sock
-        -v $TRIVY_CACHE_DIR:/root/.cache/trivy
-        aquasec/trivy:latest image
-        --format json
-        --output /tmp/trivy-report.json
-        --severity CRITICAL,HIGH
-        --no-progress
-        --scanners vuln
-        --ignore-unfixed
-        --timeout 20m
-        $IMAGE_NAME:$IMAGE_TAG || true
-  allow_failure: false
-  needs:
-    - build-image
-  only:
-    - main
 
+  needs:
+    - job: build-image
+      artifacts: true
+
+  script:
+    - echo "Loading image artifact..."
+    - test -s "${IMAGE_TAR}"
+    - docker load --input "${IMAGE_TAR}"
+    - docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}"
+
+    - mkdir -p "${TRIVY_CACHE_DIR}"
+
+    - echo "Running blocking Trivy scan..."
+    - |
+      docker run --rm \
+        -v /var/run/docker.sock:/var/run/docker.sock \
+        -v "${TRIVY_CACHE_DIR}:/root/.cache/trivy" \
+        "${TRIVY_IMAGE}" image \
+        --exit-code 1 \
+        --severity CRITICAL,HIGH \
+        --no-progress \
+        --format table \
+        --scanners vuln \
+        --ignore-unfixed \
+        --timeout 20m \
+        "${IMAGE_NAME}:${IMAGE_TAG}"
+
+    - echo "Trivy scan passed."
+
+  # Generate the JSON report even when the blocking scan fails.
+  after_script:
+    - mkdir -p "${TRIVY_CACHE_DIR}"
+
+    - |
+      if docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null 2>&1; then
+        docker run --rm \
+          -v /var/run/docker.sock:/var/run/docker.sock \
+          -v "${TRIVY_CACHE_DIR}:/root/.cache/trivy" \
+          -v "${CI_PROJECT_DIR}:/reports" \
+          "${TRIVY_IMAGE}" image \
+          --exit-code 0 \
+          --severity CRITICAL,HIGH \
+          --no-progress \
+          --format json \
+          --output /reports/trivy-report.json \
+          --scanners vuln \
+          --ignore-unfixed \
+          --timeout 20m \
+          "${IMAGE_NAME}:${IMAGE_TAG}" || true
+      else
+        echo "Image is unavailable; JSON report could not be generated."
+      fi
+
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - trivy-report.json
+
+  allow_failure: false
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+
+# ============================================================
+# 4. Import into k3d and deploy through Argo CD
+# ============================================================
 deploy-k8s:
   stage: deploy
-  tags:
-    - wsl
   timeout: 30 minutes
-  script:
-    - echo "📦 Loading image..."
-    - docker load < $IMAGE_TAR
-
-    - echo "📝 Updating image tag in manifest..."
-    - export KUBECONFIG=/home/gvreddy/.kube/config
-    - sed -i "s|image:.*llmops:.*|image:\ $IMAGE_NAME:$IMAGE_TAG|g" k8s/llmops-k8s.yaml
-
-    - echo "⬆️ Importing image into k3d..."
-    - k3d image import $IMAGE_NAME:$IMAGE_TAG -c lab --keep-tools
-
-    - echo "🚀 Applying manifests..."
-    - kubectl apply --validate=false -f k8s/
-
-    - echo "🔐 Updating K8s secrets..."
-    - kubectl delete secret llmops-secrets -n default --ignore-not-found
-    - kubectl create secret generic llmops-secrets
-        --from-literal=GROQ_API_KEY=$GROQ_API_KEY
-        --from-literal=HUGGINGFACE_API_KEY=$HUGGINGFACE_API_KEY
-        -n default
-
-    - echo "🔄 Terminating any running ArgoCD sync..."
-    - argocd app terminate-op argocd/llmops
-        --server $ARGOCD_SERVER
-        --auth-token $ARGOCD_AUTH_TOKEN
-        --insecure 2>/dev/null || true
-    - sleep 5
-
-    - echo "🔄 Syncing ArgoCD..."
-    - argocd app sync argocd/llmops
-        --server $ARGOCD_SERVER
-        --auth-token $ARGOCD_AUTH_TOKEN
-        --insecure
-        --force
-        --retry-limit 3
-
-    - echo "⏳ Waiting for ArgoCD sync..."
-    - argocd app wait argocd/llmops
-        --server $ARGOCD_SERVER
-        --auth-token $ARGOCD_AUTH_TOKEN
-        --insecure
-        --timeout 180
-
-    - echo "🔄 Restarting pods to pick up new secrets..."
-    - kubectl rollout restart deployment/llmops-app -n default
-
-    - echo "✅ Verifying deployment..."
-    - kubectl rollout status deployment/llmops-app --timeout=180s
-    - kubectl get pods -l app=llmops
 
   needs:
-    - trivy-scan
-  only:
-    - main
+    - job: build-image
+      artifacts: true
+    - job: trivy-scan
+      artifacts: false
+
+  script:
+    - echo "Loading approved image..."
+    - test -s "${IMAGE_TAR}"
+    - docker load --input "${IMAGE_TAR}"
+    - docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}"
+
+    - echo "Checking Kubernetes connectivity..."
+    - kubectl cluster-info
+    - kubectl get nodes
+
+    - echo "Updating the image in the local manifest..."
+    - |
+      sed -Ei \
+        "s#^([[:space:]]*image:[[:space:]]*)[^[:space:]]*${IMAGE_NAME}:[^[:space:]]+#\1${IMAGE_NAME}:${IMAGE_TAG}#" \
+        k8s/llmops-k8s.yaml
+
+    - echo "Manifest image after replacement:"
+    - grep -nE "^[[:space:]]*image:" k8s/llmops-k8s.yaml
+
+    - echo "Importing image into k3d cluster ${K3D_CLUSTER}..."
+    - |
+      k3d image import \
+        "${IMAGE_NAME}:${IMAGE_TAG}" \
+        --cluster "${K3D_CLUSTER}"
+
+    - echo "Updating Kubernetes Secret..."
+    - |
+      kubectl create secret generic llmops-secrets \
+        --from-literal=GROQ_API_KEY="${GROQ_API_KEY}" \
+        --from-literal=HUGGINGFACE_API_KEY="${HUGGINGFACE_API_KEY}" \
+        --namespace default \
+        --dry-run=client \
+        --output yaml |
+      kubectl apply -f -
+
+    - echo "Terminating any previous Argo CD operation..."
+    - |
+      argocd app terminate-op "${ARGOCD_APP}" \
+        --server "${ARGOCD_SERVER}" \
+        --auth-token "${ARGOCD_AUTH_TOKEN}" \
+        --insecure 2>/dev/null || true
+
+    - echo "Synchronizing the locally updated manifests through Argo CD..."
+    - |
+      argocd app sync "${ARGOCD_APP}" \
+        --local "${CI_PROJECT_DIR}/k8s" \
+        --local-repo-root "${CI_PROJECT_DIR}" \
+        --server "${ARGOCD_SERVER}" \
+        --auth-token "${ARGOCD_AUTH_TOKEN}" \
+        --insecure \
+        --retry-limit 3 \
+        --retry-refresh \
+        --timeout 180
+
+    - echo "Waiting for the Argo CD application to become healthy..."
+    - |
+      argocd app wait "${ARGOCD_APP}" \
+        --health \
+        --server "${ARGOCD_SERVER}" \
+        --auth-token "${ARGOCD_AUTH_TOKEN}" \
+        --insecure \
+        --timeout 180
+
+    - echo "Verifying Kubernetes deployment..."
+    - kubectl rollout status deployment/llmops-app -n default --timeout=180s
+    - kubectl get deployment llmops-app -n default -o wide
+    - kubectl get pods -n default -l app=llmops -o wide
+
+    - echo "Deployment completed successfully."
+
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+```
