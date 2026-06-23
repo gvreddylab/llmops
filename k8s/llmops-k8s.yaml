@@ -19,7 +19,6 @@ spec:
         prometheus.io/port: "8000"
         prometheus.io/path: "/metrics"
     spec:
-  revisionHistoryLimit: 3
       containers:
       - name: llmops-container
         image: llmops:latest
@@ -38,7 +37,6 @@ kind: Service
 metadata:
   name: llmops-service
 spec:
-  revisionHistoryLimit: 3
   type: NodePort
   selector:
     app: llmops
@@ -55,7 +53,6 @@ metadata:
   labels:
     app: llmops
 spec:
-  revisionHistoryLimit: 3
   selector:
     app: llmops
   ports:
