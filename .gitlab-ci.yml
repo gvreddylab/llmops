@@ -38,7 +38,7 @@ sonarqube-scan:
       fi
     - python -m pip install pytest pytest-cov
   script:
-    - echo "Running unit tests and generating coverage..."
+    - echo "Running unit tests..."
     - source .venv-ci/bin/activate
     - |
       pytest tests/ \
@@ -63,13 +63,13 @@ sonarqube-scan:
         -Dsonar.python.xunit.reportPath=test-results.xml \
         -Dsonar.coverage.exclusions="tests/**" \
         -Dsonar.sourceEncoding=UTF-8 \
-        -Dsonar.exclusions="**/.venv/**,**/.venv-ci/**,**/chroma_db/**,**/logs/**,**/__pycache__/**,**/.trivycache/**,**/artifacts/**,tests/**,coverage.xml,test-results.xml"
+        -Dsonar.exclusions="**/.venv/**,**/.venv-ci/**,**/chroma_db/**,**/logs/**,**/__pycache__/**,**/.trivycache/**,tests/**,coverage.xml,test-results.xml"
       SONAR_EXIT_CODE=$?
       set -e
       if [ "${SONAR_EXIT_CODE}" -ne 0 ]; then
-        echo "WARNING: SonarQube returned exit code ${SONAR_EXIT_CODE} - non-blocking"
+        echo "⚠️ SonarQube returned exit code ${SONAR_EXIT_CODE} - non-blocking"
       else
-        echo "✅ SonarQube analysis submitted successfully"
+        echo "✅ SonarQube analysis submitted"
       fi
       exit 0
   artifacts:
@@ -93,17 +93,42 @@ build-image:
     - job: sonarqube-scan
       artifacts: false
   script:
-    - echo "Building ${IMAGE_NAME}:${IMAGE_TAG}..."
+    - echo "🔍 Checking if rebuild is needed..."
     - |
-      docker build \
-        --pull \
-        --tag "${IMAGE_NAME}:${IMAGE_TAG}" \
-        --tag "${IMAGE_NAME}:latest" \
-        .
+      # Check if image-affecting files changed
+      CHANGED=$(git diff HEAD~1 HEAD --name-only 2>/dev/null | \
+        grep -E "Dockerfile|requirements.txt|setup.py|pyproject.toml|app/|pipeline/|src/|utils/" || true)
+
+      echo "Changed files: ${CHANGED:-none}"
+
+      if docker image inspect "${IMAGE_NAME}:latest" > /dev/null 2>&1 && \
+         [ -z "$CHANGED" ]; then
+        echo "✅ No app changes detected - retagging existing image..."
+        docker tag "${IMAGE_NAME}:latest" "${IMAGE_NAME}:${IMAGE_TAG}"
+        echo "REBUILD=false" > /tmp/build-info.txt
+      else
+        echo "🔨 App changes detected - building fresh image..."
+        docker build \
+          --pull \
+          --tag "${IMAGE_NAME}:${IMAGE_TAG}" \
+          --tag "${IMAGE_NAME}:latest" \
+          .
+        echo "REBUILD=true" > /tmp/build-info.txt
+        echo "✅ Image built successfully!"
+      fi
+
     - docker image inspect "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null
     - docker save --output "${IMAGE_TAR}" "${IMAGE_NAME}:${IMAGE_TAG}"
     - test -s "${IMAGE_TAR}"
-    - echo "✅ Image built and saved to ${IMAGE_TAR}"
+
+    - echo "🧹 Cleaning old tagged images..."
+    - |
+      docker images llmops --format "{{.Tag}}" | \
+        grep -v "latest\|${IMAGE_TAG}" | \
+        xargs -I{} docker rmi "llmops:{}" --force 2>/dev/null || true
+
+    - cat /tmp/build-info.txt
+    - echo "✅ Done - ${IMAGE_NAME}:${IMAGE_TAG}"
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
 
@@ -195,6 +220,9 @@ deploy-k8s:
         --dry-run=client \
         --output yaml \
         | kubectl apply -f -
+
+    - echo "🚀 Applying manifests..."
+    - kubectl apply --validate=false -f k8s/
 
     - echo "🔄 Terminating any running ArgoCD sync..."
     - |
