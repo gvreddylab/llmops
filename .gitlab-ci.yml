@@ -121,12 +121,20 @@ deploy-k8s:
     - echo "🚀 Applying manifests..."
     - kubectl apply --validate=false -f k8s/
 
+    - echo "🔄 Terminating any running ArgoCD sync..."
+    - argocd app terminate-op argocd/llmops
+        --server $ARGOCD_SERVER
+        --auth-token $ARGOCD_AUTH_TOKEN
+        --insecure 2>/dev/null || true
+    - sleep 5
+
     - echo "🔄 Syncing ArgoCD..."
     - argocd app sync argocd/llmops
         --server $ARGOCD_SERVER
         --auth-token $ARGOCD_AUTH_TOKEN
         --insecure
         --force
+        --retry-limit 3
 
     - echo "⏳ Waiting for ArgoCD sync..."
     - argocd app wait argocd/llmops
@@ -138,6 +146,7 @@ deploy-k8s:
     - echo "✅ Verifying deployment..."
     - kubectl rollout status deployment/llmops-app --timeout=180s
     - kubectl get pods -l app=llmops
+
   needs:
     - trivy-scan
   only:
