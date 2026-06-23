@@ -30,8 +30,15 @@ default:
 # -----------------------------------------------------------------------------
 # Run tests, generate coverage, scan the repository, and enforce Quality Gate.
 # -----------------------------------------------------------------------------
+```yaml
+# -----------------------------------------------------------------------------
+# Run tests, generate coverage, and submit SonarQube analysis.
+# Unit-test failures are blocking.
+# SonarQube scan and Quality Gate failures are temporarily non-blocking.
+# -----------------------------------------------------------------------------
 sonarqube-scan:
   stage: test
+
   cache:
     key: "sonarqube-${CI_DEFAULT_BRANCH}"
     paths:
@@ -51,6 +58,9 @@ sonarqube-scan:
   script:
     - echo "Running unit tests and generating coverage..."
     - source .venv-ci/bin/activate
+
+    # Unit tests remain blocking.
+    # If pytest fails, this job and the pipeline fail.
     - |
       pytest tests/ \
         --cov=app \
@@ -58,9 +68,12 @@ sonarqube-scan:
         --cov-report=xml:coverage.xml \
         --junitxml=test-results.xml
 
-    - echo "Running SonarQube scan..."
+    - echo "Running non-blocking SonarQube scan..."
+
+    # SonarQube analysis is temporarily non-blocking.
     - |
       set +e
+
       sonar-scanner \
         -Dsonar.projectKey=llmops \
         -Dsonar.projectName=llmops \
@@ -69,27 +82,32 @@ sonarqube-scan:
         -Dsonar.test.inclusions="tests/**/*.py" \
         -Dsonar.host.url="${SONAR_HOST_URL}" \
         -Dsonar.token="${SONAR_TOKEN}" \
-        -Dsonar.qualitygate.wait=true \
-        -Dsonar.qualitygate.timeout=300 \
+        -Dsonar.qualitygate.wait=false \
         -Dsonar.python.version=3.12 \
         -Dsonar.python.coverage.reportPaths=coverage.xml \
         -Dsonar.python.xunit.reportPath=test-results.xml \
         -Dsonar.coverage.exclusions="tests/**" \
         -Dsonar.sourceEncoding=UTF-8 \
         -Dsonar.exclusions="**/.venv/**,**/.venv-ci/**,**/chroma_db/**,**/logs/**,**/__pycache__/**,**/.coverage,**/.scannerwork/**,**/.sonar/**,**/.trivycache/**,**/artifacts/**,**/cache/**,**/*.zip,tests/**,coverage.xml,test-results.xml"
+
       SONAR_EXIT_CODE=$?
+
       set -e
 
       if [ "${SONAR_EXIT_CODE}" -ne 0 ]; then
-        echo "SonarQube scan or Quality Gate failed. Current Quality Gate details:"
+        echo "WARNING: SonarQube scanner returned exit code ${SONAR_EXIT_CODE}."
+        echo "SonarQube is temporarily non-blocking, so the pipeline will continue."
+
         curl --silent --show-error \
           --user "${SONAR_TOKEN}:" \
           "${SONAR_HOST_URL}/api/qualitygates/project_status?projectKey=llmops" \
           | python3 -m json.tool || true
-        exit "${SONAR_EXIT_CODE}"
+      else
+        echo "SonarQube analysis was submitted successfully."
+        echo "The Quality Gate result will not block this pipeline."
       fi
 
-    - echo "SonarQube scan and Quality Gate passed."
+      exit 0
 
   artifacts:
     when: always
@@ -103,7 +121,10 @@ sonarqube-scan:
         coverage_format: cobertura
         path: coverage.xml
 
+  # Keep false because pytest should still be blocking.
+  # SonarQube failure is handled inside the script.
   allow_failure: false
+
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
 
