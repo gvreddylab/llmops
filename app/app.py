@@ -13,10 +13,10 @@ from app.metrics import (
     start_metrics_server
 )
 
-threading.Thread(
-    target=lambda: start_metrics_server(8000),
-    daemon=True
-).start()
+# Use a module-level flag so Streamlit re-runs don't attempt to bind port 8000 twice
+if not getattr(threading, '_metrics_server_started', False):
+    threading.Thread(target=lambda: start_metrics_server(8000), daemon=True).start()
+    threading._metrics_server_started = True
 
 st.set_page_config(page_title="Anime Recommender", layout="wide")
 load_dotenv()

@@ -95,14 +95,16 @@ build-image:
   script:
     - echo "🔍 Checking if rebuild is needed..."
     - |
-      # Check if image-affecting files changed
-      CHANGED=$(git diff HEAD~1 HEAD --name-only 2>/dev/null | \
-        grep -E "Dockerfile|requirements.txt|setup.py|pyproject.toml|app/|pipeline/|src/|utils/" || true)
+      # Content-based cache check: hash all app source files
+      APP_HASH=$(find app/ pipeline/ src/ utils/ Dockerfile requirements.txt setup.py pyproject.toml \
+        -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null | sha256sum | cut -c1-16)
+      CACHED_HASH=$(docker inspect "${IMAGE_NAME}:latest" \
+        --format '{{index .Config.Labels "app-hash"}}' 2>/dev/null || echo "")
 
-      echo "Changed files: ${CHANGED:-none}"
+      echo "Current app hash : ${APP_HASH}"
+      echo "Cached image hash: ${CACHED_HASH:-none}"
 
-      if docker image inspect "${IMAGE_NAME}:latest" > /dev/null 2>&1 && \
-         [ -z "$CHANGED" ]; then
+      if [ "$APP_HASH" = "$CACHED_HASH" ] && docker image inspect "${IMAGE_NAME}:latest" > /dev/null 2>&1; then
         echo "✅ No app changes detected - retagging existing image..."
         docker tag "${IMAGE_NAME}:latest" "${IMAGE_NAME}:${IMAGE_TAG}"
         echo "REBUILD=false" > /tmp/build-info.txt
@@ -110,6 +112,7 @@ build-image:
         echo "🔨 App changes detected - building fresh image..."
         docker build \
           --pull \
+          --label "app-hash=${APP_HASH}" \
           --tag "${IMAGE_NAME}:${IMAGE_TAG}" \
           --tag "${IMAGE_NAME}:latest" \
           .
