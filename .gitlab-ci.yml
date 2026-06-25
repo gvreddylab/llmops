@@ -268,15 +268,7 @@ deploy-k8s:
       kubectl port-forward svc/grafana -n monitoring 3001:80 &
       PF_PID=$!
       sleep 3
-      python3 - <<'PYEOF'
-import json, sys, os
-with open('grafana/llmops-dashboard.json') as f:
-    d = json.load(f)
-d.pop('__inputs', None)
-d.pop('__requires', None)
-with open('/tmp/gf_payload.json', 'w') as f:
-    json.dump({'dashboard': d, 'overwrite': True, 'folderId': 0}, f)
-PYEOF
+      python3 -c "import json; d=json.load(open('grafana/llmops-dashboard.json')); [d.pop(k,None) for k in ['__inputs','__requires']]; json.dump({'dashboard':d,'overwrite':True,'folderId':0},open('/tmp/gf_payload.json','w'))"
       curl -sf -X POST \
         -H "Content-Type: application/json" \
         -d @/tmp/gf_payload.json \
