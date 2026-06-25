@@ -8,24 +8,15 @@ from dotenv import load_dotenv
 import threading
 import time
 
-# Start Prometheus metrics server inline
-try:
-    from prometheus_client import start_http_server, Counter, Histogram, Gauge
+from app.metrics import (
+    QUERY_COUNT, QUERY_LATENCY, ACTIVE_QUERIES,
+    start_metrics_server
+)
 
-    QUERY_COUNT = Counter('llmops_query_total', 'Total queries', ['status'])
-    QUERY_LATENCY = Histogram('llmops_query_duration_seconds', 'Query latency')
-    ACTIVE_QUERIES = Gauge('llmops_active_queries', 'Active queries')
-
-    threading.Thread(
-        target=lambda: start_http_server(8000),
-        daemon=True
-    ).start()
-    print("✅ Metrics server started on port 8000")
-except Exception as e:
-    print(f"⚠️ Metrics failed: {e}")
-    QUERY_COUNT = None
-    QUERY_LATENCY = None
-    ACTIVE_QUERIES = None
+threading.Thread(
+    target=lambda: start_metrics_server(8000),
+    daemon=True
+).start()
 
 st.set_page_config(page_title="Anime Recommender", layout="wide")
 load_dotenv()
@@ -39,22 +30,17 @@ st.title("Anime Recommender System")
 query = st.text_input("Enter your anime preferences eg. : light hearted anime with school settings")
 
 if query:
-    if ACTIVE_QUERIES:
-        ACTIVE_QUERIES.inc()
+    ACTIVE_QUERIES.inc()
     start = time.time()
     with st.spinner("Fetching recommendations for you....."):
         try:
             response = pipeline.recommend(query)
-            if QUERY_COUNT:
-                QUERY_COUNT.labels(status='success').inc()
+            QUERY_COUNT.labels(status='success').inc()
             st.markdown("### Recommendations")
             st.write(response)
         except Exception as e:
-            if QUERY_COUNT:
-                QUERY_COUNT.labels(status='error').inc()
+            QUERY_COUNT.labels(status='error').inc()
             st.error(f"Error: {e}")
         finally:
-            if QUERY_LATENCY:
-                QUERY_LATENCY.observe(time.time() - start)
-            if ACTIVE_QUERIES:
-                ACTIVE_QUERIES.dec()
+            QUERY_LATENCY.observe(time.time() - start)
+            ACTIVE_QUERIES.dec()

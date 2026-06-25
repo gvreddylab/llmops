@@ -262,5 +262,28 @@ deploy-k8s:
     - kubectl get pods -n default -l app=llmops -o wide
     - echo "✅ Deployment completed successfully!"
 
+    - echo "📊 Importing Grafana dashboard..."
+    - |
+      GRAFANA_PASS=$(kubectl get secret -n monitoring grafana -o jsonpath='{.data.admin-password}' | base64 -d)
+      kubectl port-forward svc/grafana -n monitoring 3001:80 &
+      PF_PID=$!
+      sleep 3
+      python3 - <<'PYEOF'
+import json, sys, os
+with open('grafana/llmops-dashboard.json') as f:
+    d = json.load(f)
+d.pop('__inputs', None)
+d.pop('__requires', None)
+with open('/tmp/gf_payload.json', 'w') as f:
+    json.dump({'dashboard': d, 'overwrite': True, 'folderId': 0}, f)
+PYEOF
+      curl -sf -X POST \
+        -H "Content-Type: application/json" \
+        -d @/tmp/gf_payload.json \
+        "http://admin:${GRAFANA_PASS}@localhost:3001/api/dashboards/db" \
+        && echo "✅ Grafana dashboard imported" \
+        || echo "⚠️ Dashboard import failed (non-blocking)"
+      kill ${PF_PID} 2>/dev/null || true
+
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'

@@ -60,3 +60,18 @@ spec:
       port: 8000
       targetPort: 8000
       name: metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: llmops-monitor
+  labels:
+    app: llmops
+spec:
+  selector:
+    matchLabels:
+      app: llmops
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
