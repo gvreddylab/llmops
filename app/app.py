@@ -5,18 +5,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import streamlit as st
 from pipeline.pipeline import AnimeRecommendationPipeline
 from dotenv import load_dotenv
-import threading
 import time
 
-from app.metrics import (
-    QUERY_COUNT, QUERY_LATENCY, ACTIVE_QUERIES,
-    start_metrics_server
-)
-
-# Use a module-level flag so Streamlit re-runs don't attempt to bind port 8000 twice
-if not getattr(threading, '_metrics_server_started', False):
-    threading.Thread(target=lambda: start_metrics_server(8000), daemon=True).start()
-    threading._metrics_server_started = True
+from app.metrics import QUERY_COUNT, QUERY_LATENCY, ACTIVE_QUERIES
 
 st.set_page_config(page_title="Anime Recommender", layout="wide")
 load_dotenv()

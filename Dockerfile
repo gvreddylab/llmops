@@ -28,7 +28,7 @@ RUN pip install --no-cache-dir -e .
 RUN python pipeline/build_pipeline.py
 
 # Used PORTS
-EXPOSE 8501
+EXPOSE 8501 8000
 
-# Run the app
-CMD ["streamlit", "run", "app/app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
+# Start metrics server as a background process, then run Streamlit in foreground
+CMD ["sh", "-c", "python -c 'from app.metrics import start_metrics_server; import signal; start_metrics_server(8000); signal.pause()' & streamlit run app/app.py --server.port=8501 --server.address=0.0.0.0 --server.headless=true"]

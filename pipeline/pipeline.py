@@ -1,4 +1,11 @@
 import time
+from typing import Any, List
+
+from langchain_core.retrievers import BaseRetriever
+from langchain_core.documents import Document
+from langchain_core.callbacks.manager import CallbackManagerForRetrieverRun
+from pydantic import ConfigDict, Field
+
 from src.vector_store import VectorStoreBuilder
 from src.recommender import AnimeRecommender
 from config.config import GROQ_API_KEY, MODEL_NAME
@@ -9,26 +16,24 @@ from app.metrics import RETRIEVAL_LATENCY, RETRIEVAL_DOCS, ERROR_COUNT
 logger = get_logger(__name__)
 
 
-class _InstrumentedRetriever:
-    """Wraps a LangChain retriever to record retrieval latency and doc count."""
+class _InstrumentedRetriever(BaseRetriever):
+    """BaseRetriever subclass that records retrieval latency and doc count."""
 
-    def __init__(self, retriever):
-        self._retriever = retriever
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    retriever: Any = Field(description="Wrapped retriever")
 
-    def get_relevant_documents(self, query: str):
+    def _get_relevant_documents(
+        self, query: str, *, run_manager: CallbackManagerForRetrieverRun
+    ) -> List[Document]:
         start = time.time()
         try:
-            docs = self._retriever.get_relevant_documents(query)
+            docs = self.retriever.get_relevant_documents(query)
             RETRIEVAL_LATENCY.observe(time.time() - start)
             RETRIEVAL_DOCS.observe(len(docs))
             return docs
         except Exception as e:
             ERROR_COUNT.labels(type='retrieval_error').inc()
             raise e
-
-    # Delegate everything else to the underlying retriever
-    def __getattr__(self, name):
-        return getattr(self._retriever, name)
 
 
 class AnimeRecommendationPipeline:
@@ -38,7 +43,7 @@ class AnimeRecommendationPipeline:
 
             vector_builder = VectorStoreBuilder(csv_path="", persist_dir=persist_dir)
             raw_retriever = vector_builder.load_vector_store().as_retriever()
-            retriever = _InstrumentedRetriever(raw_retriever)
+            retriever = _InstrumentedRetriever(retriever=raw_retriever)
 
             self.recommender = AnimeRecommender(retriever, GROQ_API_KEY, MODEL_NAME)
 
