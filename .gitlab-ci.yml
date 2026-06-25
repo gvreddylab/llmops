@@ -215,7 +215,7 @@ deploy-k8s:
     - grep -n "image:" k8s/llmops-k8s.yaml
 
     - echo "⬆️ Importing image into k3d..."
-    - k3d image import "${IMAGE_NAME}:${IMAGE_TAG}" --cluster "${K3D_CLUSTER}" --keep-tools
+    - k3d image import "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:latest" --cluster "${K3D_CLUSTER}" --keep-tools
 
     - echo "🔐 Updating K8s secrets..."
     - |

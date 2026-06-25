@@ -22,7 +22,7 @@ spec:
       containers:
       - name: llmops-container
         image: llmops:latest
-        imagePullPolicy: IfNotPresent
+        imagePullPolicy: Never
         ports:
           - containerPort: 8501
             name: streamlit
