@@ -96,7 +96,7 @@ build-image:
     - echo "🔍 Checking if rebuild is needed..."
     - |
       # Content-based cache check: hash all app source files
-      APP_HASH=$(find app/ pipeline/ src/ utils/ Dockerfile requirements.txt setup.py pyproject.toml \
+      APP_HASH=$(find app/ pipeline/ src/ utils/ Dockerfile requirements.txt setup.py pyproject.toml entrypoint.py \
         -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null | sha256sum | cut -c1-16)
       CACHED_HASH=$(docker inspect "${IMAGE_NAME}:latest" \
         --format '{{index .Config.Labels "app-hash"}}' 2>/dev/null || echo "")

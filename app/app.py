@@ -7,20 +7,14 @@ from pipeline.pipeline import AnimeRecommendationPipeline
 from dotenv import load_dotenv
 import time
 
-from app.metrics import QUERY_COUNT, QUERY_LATENCY, ACTIVE_QUERIES, start_metrics_server
+from app.metrics import QUERY_COUNT, QUERY_LATENCY, ACTIVE_QUERIES
 
 st.set_page_config(page_title="Anime Recommender", layout="wide")
 load_dotenv()
 
 @st.cache_resource
-def _start_metrics():
-    start_metrics_server(8000)
-
-@st.cache_resource
 def init_pipeline():
     return AnimeRecommendationPipeline()
-
-_start_metrics()
 
 pipeline = init_pipeline()
 st.title("Anime Recommender System")
