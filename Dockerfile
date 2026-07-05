@@ -28,7 +28,7 @@ RUN pip install --no-cache-dir -e .
 RUN python pipeline/build_pipeline.py
 
 # Used PORTS
-EXPOSE 8501 8000
+EXPOSE 8501 8000 8001
 
 # Run the app
 CMD ["python", "entrypoint.py"]
