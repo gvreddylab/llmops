@@ -1,6 +1,6 @@
 # llmops
 
-Anime recommendation app with LLM-powered RAG pipeline, Prometheus metrics, and Grafana dashboards.
+AApp with LLM-powered RAG pipeline, Prometheus metrics, and Grafana dashboards to revie LLMOPS cost utilization.
 
 ## Prerequisites
 
