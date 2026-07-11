@@ -15,3 +15,8 @@ wheels/
 .env
 .env.*
 *.env
+
+# Large files / build artifacts
+sonar-scanner-cli-*.zip
+*.zip
+cache/
